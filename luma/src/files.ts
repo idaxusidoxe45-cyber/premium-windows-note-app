@@ -72,7 +72,14 @@ export async function exportBoard(
 ) {
   await document.fonts.ready;
   const b = scene.getBBox(),
-    rect = box || [b.x - 25, b.y - 25, b.width + 50, b.height + 50],
+    pad = Math.max(
+      25,
+      ...Array.from(
+        scene.querySelectorAll("[stroke-width]"),
+        (n) => Number(n.getAttribute("stroke-width")) / 2 + 5,
+      ),
+    ),
+    rect = box || [b.x - pad, b.y - pad, b.width + pad * 2, b.height + pad * 2],
     w = rect[2],
     h = rect[3];
   const fonts = Array.from(document.styleSheets)
@@ -80,7 +87,15 @@ export async function exportBoard(
     .filter((r) => r instanceof CSSFontFaceRule)
     .map((r) => r.cssText)
     .join("");
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${rect.join(" ")}"><style>${fonts}</style><rect x="${rect[0]}" y="${rect[1]}" width="${w}" height="${h}" fill="white"/>${new XMLSerializer().serializeToString(scene)}</svg>`;
+  const bg = getComputedStyle(scene.ownerSVGElement!).backgroundColor;
+  const clone = scene.cloneNode(true) as SVGGElement;
+  const original = scene.querySelectorAll("[fill],[stroke]");
+  clone.querySelectorAll("[fill],[stroke]").forEach((el, i) => {
+    for (const key of ["fill", "stroke"] as const)
+      if (el.getAttribute(key) === "#252637")
+        el.setAttribute(key, getComputedStyle(original[i])[key]);
+  });
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${rect.join(" ")}"><style>${fonts}</style><rect x="${rect[0]}" y="${rect[1]}" width="${w}" height="${h}" fill="${bg}"/>${new XMLSerializer().serializeToString(clone)}</svg>`;
   let blob = new Blob([svg], { type: "image/svg+xml" });
   if (format !== "SVG") {
     let img = new Image();

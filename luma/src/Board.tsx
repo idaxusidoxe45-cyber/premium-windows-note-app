@@ -19,6 +19,7 @@ export type BoardData = {
   items: Item[];
   cam: Cam;
   grid: boolean;
+  paper?: string;
   spacing: number;
   dot: number;
   dc: string;
@@ -47,10 +48,12 @@ export function Board({
   scene,
   sliders,
   hold,
+  gamma,
   delay,
   area,
 }: {
   hold: boolean;
+  gamma: number;
   delay: number;
   b: BoardData;
   tool: string;
@@ -77,6 +80,7 @@ export function Board({
     c = b.cam,
     ox = w / 2 - c.x * z,
     oy = h / 2 - c.y * z;
+  const anchor = useRef<Pt | null>(null);
   const timer = useRef<number>(0),
     snapped = useRef<Item | null>(null);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -89,6 +93,7 @@ export function Board({
       orig: Item[];
       ids: string[];
       pointer: number;
+      isPen: boolean;
       prev: Pt;
     } | null>(null);
   const [draft, setDraft] = useState<Item[] | null>(null),
@@ -161,6 +166,7 @@ export function Board({
       ids: group,
       target: pdf,
       pointer: e.pointerId,
+      isPen: e.pointerType === "pen",
     };
     if (mode === "eraser") erase(p, p);
   }
@@ -201,6 +207,7 @@ export function Board({
     }
     return stroke(ps, {
       k: mode,
+      gamma: drag.current?.isPen ? gamma : 1,
       c: color,
       size,
       opacity: mode === "highlight" ? 0.36 : 1,
@@ -250,6 +257,12 @@ export function Board({
     if (events?.length) for (const event of events) pts.push(point(event));
     else pts.push(p);
     if (mode === "pen" && hold && !dr.target) {
+      if (
+        anchor.current &&
+        Math.hypot(p[0] - anchor.current[0], p[1] - anchor.current[1]) * z < 3.2
+      )
+        return;
+      anchor.current = p;
       clearTimeout(timer.current);
       snapped.current = null;
       timer.current = window.setTimeout(() => {
@@ -268,6 +281,7 @@ export function Board({
   function reset() {
     clearTimeout(timer.current);
     snapped.current = null;
+    anchor.current = null;
     drag.current = null;
     setDraft(null);
     setTrace([]);
@@ -340,8 +354,9 @@ export function Board({
                 : tool === "text"
                   ? "text"
                   : "crosshair",
+          backgroundColor: b.paper || "var(--paper)",
           backgroundImage: b.grid
-            ? `radial-gradient(circle,${b.dc} ${b.dot}px,transparent ${b.dot + 0.35}px)`
+            ? `radial-gradient(circle,${b.dc === "#d9dbe6" ? (b.paper ? (parseInt(b.paper.slice(1, 3), 16) > 135 ? "#dbdce5" : "#595966") : "var(--dots)") : b.dc} ${b.dot}px,transparent ${b.dot + 0.35}px)`
             : "none",
           backgroundSize: `${step}px ${step}px`,
           backgroundPosition: `${ox}px ${oy}px`,

@@ -928,3 +928,125 @@ header .sep,
     background-color: #fff;
   }
 }
+/* Luma surfaces: ink and paper palettes are independent of the shell. */
+.app {
+  --paper: #fff;
+  --dots: #dbdce5;
+  --pen: #252637;
+  --glint: #ffffffdc;
+  --shadow: #34305e18;
+  --sidebar:
+    radial-gradient(135% 45% at 0 1%, #eae5ff98, transparent),
+    linear-gradient(155deg, #fafaff, #f5f5fd 55%, #eeecff);
+  --surface: #ffffffe0;
+  --muted: #6b6c80;
+}
+.app.dark {
+  --paper: #22242b;
+  --dots: #555763;
+  --pen: #f2f1fa;
+  --surface: #30313de8;
+  --sidebar: linear-gradient(155deg, #302d42, #232430 60%, #282638);
+  --glint: #ffffff16;
+  --shadow: #08061752;
+  --muted: #b8b6cc;
+}
+@media (prefers-color-scheme: dark) {
+  .app.system {
+    --paper: #22242b;
+    --dots: #555763;
+    --pen: #f2f1fa;
+    --surface: #30313de8;
+    --sidebar: linear-gradient(155deg, #302d42, #232430 60%, #282638);
+    --glint: #ffffff16;
+    --shadow: #08061752;
+    --muted: #b8b6cc;
+  }
+}
+.lightpaper {
+  --pen: #252637;
+}
+.darkpaper {
+  --pen: #f2f1fa;
+}
+.paper > g > g > g > :is(path, text, polyline, ellipse)[fill="#252637"],
+.paper > g > g > :is(path, text, polyline, ellipse)[fill="#252637"] {
+  fill: var(--pen);
+}
+.paper > g > g > g > [stroke="#252637"],
+.paper > g > g > [stroke="#252637"],
+.paper svg [stroke="#252637"] {
+  stroke: var(--pen);
+}
+.paper g:has(> svg .highlight-strip) + g > text[fill="#252637"] {
+  fill: #252637 !important;
+}
+.paper svg[viewBox="0 0 327 320"] text {
+  fill: #252637;
+}
+.paper {
+  transition: background-color 0.22s;
+}
+.glass {
+  border-color: color-mix(in srgb, var(--line) 85%, transparent);
+  backdrop-filter: blur(15px) saturate(145%);
+  background:
+    linear-gradient(155deg, var(--glint), transparent 58%), var(--surface);
+  box-shadow:
+    0 9px 29px var(--shadow),
+    0 2px 5px #1b15520b,
+    inset 0 1px var(--glint);
+}
+.toolbar {
+  box-shadow:
+    0 12px 36px var(--shadow),
+    0 3px 9px #30265e0e,
+    inset 0 1px var(--glint);
+  border-radius: 21px;
+}
+.slot .current,
+.slot .current:hover:not(:disabled) {
+  background: linear-gradient(145deg, #996dff, #7144ed);
+  color: white;
+  box-shadow:
+    0 3px 8px #6437de36,
+    inset 0 1px #ffffff66;
+}
+.slot .current b {
+  box-shadow: 0 0 0 1px #ffffff80;
+}
+.primary {
+  background: linear-gradient(116deg, #9264ff, #7044ed);
+  box-shadow:
+    0 5px 14px #7041db2e,
+    inset 0 1px #ffffff6b;
+}
+.theme-switch {
+  color: var(--muted);
+}
+.theme-switch svg {
+  width: 18px;
+}
+.tree .line.active {
+  box-shadow: inset 0 1px 1px #8363d612;
+}
+.app:not(.still) aside {
+  animation: appear-side 0.36s cubic-bezier(0.2, 0.8, 0.3, 1.12);
+}
+@keyframes appear-side {
+  from {
+    opacity: 0;
+    translate: -14px 0;
+  }
+}
+@media (max-width: 650px) {
+  .theme-switch {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

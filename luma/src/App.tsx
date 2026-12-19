@@ -1,3 +1,5 @@
+import { coast } from "./motion";
+import { replay } from "./replay";
 import { useState, useRef, useEffect, type CSSProperties } from "react";
 import { get, set } from "idb-keyval";
 import {
@@ -125,6 +127,7 @@ function initial() {
     })),
     theme: "Светлая",
     quick: true,
+    gamma: 1,
     hold: true,
     delay: 570,
     sliders: true,
@@ -185,6 +188,7 @@ export default function App() {
     [val, V] = useState(""),
     [ids, I] = useState<string[]>([]),
     [space, Space] = useState(false),
+    [diagnosis, Diagnose] = useState("Коснитесь пером этой области"),
     [busy, Busy] = useState(false),
     [format, F] = useState("PNG"),
     [scope, Scope] = useState("Весь холст"),
@@ -204,6 +208,8 @@ export default function App() {
       next: [],
     }),
     bar = useRef<HTMLDivElement>(null),
+    nativeFile = useRef<HTMLInputElement>(null),
+    velocity = useRef({ x: 0, y: 0, t: 0, vx: 0, vy: 0 }),
     position = useRef<Pt | null>(null),
     target = useRef(""),
     textAt = useRef<Pt>([0, 0]),
@@ -219,7 +225,7 @@ export default function App() {
     stage = {
       w,
       h,
-      scale: Math.max(0.18, Math.min((w - 32) / 900, (h - 122) / 680, 1.35)),
+      scale: Math.max(0.18, Math.min((w - 32) / 900, (h - 133) / 680, 1.35)),
     },
     z = stage.scale * b.cam.z;
   const patch = (d: Partial<DB>) => D((a) => ({ ...a, ...d })),
@@ -654,7 +660,7 @@ export default function App() {
         <input
           type="range"
           min="1"
-          max={tool === "eraser" ? 90 : 45}
+          max={tool === "eraser" ? 90 : 128}
           value={size}
           onChange={(e) =>
             patch({ sizes: { ...db.sizes, [tool]: +e.target.value } })
@@ -885,6 +891,20 @@ export default function App() {
           </button>
           <div className="spacer" />
           <button
+            className="theme-switch"
+            title="Тема оформления"
+            onClick={() => open("Настройки")}
+          >
+            {db.theme === "Тёмная" ? (
+              <Moon />
+            ) : db.theme === "Системная" ? (
+              <Monitor />
+            ) : (
+              <Sun />
+            )}
+          </button>
+          <i className="theme-switch" />
+          <button
             title="Отменить"
             disabled={!history.current.prev.length}
             onClick={() => undo()}
@@ -942,7 +962,16 @@ export default function App() {
             </div>
           )}
         </header>
-        <div className="workspace">
+        <div
+          className={
+            "workspace " +
+            (b.paper
+              ? parseInt(b.paper.slice(1, 3), 16) > 135
+                ? "lightpaper"
+                : "darkpaper"
+              : "")
+          }
+        >
           <Board
             key={b.id}
             {...{
@@ -961,6 +990,7 @@ export default function App() {
               commit,
               turn,
             }}
+            gamma={db.gamma ?? 1}
             hold={db.hold ?? true}
             delay={db.delay || 570}
             sliders={db.sliders}
@@ -1055,13 +1085,55 @@ export default function App() {
                 onPointerDown={(e) => {
                   e.currentTarget.setPointerCapture(e.pointerId);
                   let r = bar.current!.getBoundingClientRect();
+                  velocity.current = {
+                    x: e.clientX,
+                    y: e.clientY,
+                    t: e.timeStamp,
+                    vx: 0,
+                    vy: 0,
+                  };
                   position.current = [e.clientX - r.left, e.clientY - r.top];
                 }}
                 onPointerMove={(e) => {
                   if (!position.current) return;
                   const x = e.clientX - position.current[0] - (win[0] - w),
                     y = e.clientY - position.current[1] - 68;
+                  const v = velocity.current,
+                    dt = Math.max(8, e.timeStamp - v.t);
+                  velocity.current = {
+                    x: e.clientX,
+                    y: e.clientY,
+                    t: e.timeStamp,
+                    vx: (e.clientX - v.x) / dt,
+                    vy: (e.clientY - v.y) / dt,
+                  };
                   patch({ pos: { x: x < 18 ? 6 : x, y: y < 18 ? 6 : y } });
+                }}
+                onPointerUp={(e) => {
+                  const v = velocity.current,
+                    el = bar.current;
+                  if (
+                    !position.current ||
+                    !el ||
+                    !db.pos ||
+                    db.reduced ||
+                    matchMedia("(prefers-reduced-motion: reduce)").matches ||
+                    e.timeStamp - v.t > 80 ||
+                    !Math.hypot(v.vx, v.vy)
+                  )
+                    return;
+                  const a = el.offsetLeft,
+                    b = el.offsetTop;
+                  const x = Math.max(
+                      4,
+                      Math.min(w - el.offsetWidth - 4, a + v.vx * 54),
+                    ),
+                    y = Math.max(
+                      4,
+                      Math.min(h - el.offsetHeight - 4, b + v.vy * 54),
+                    );
+                  patch({ pos: { x, y } });
+                  coast(el, a - x, b - y);
                 }}
                 onLostPointerCapture={() => (position.current = null)}
               >
@@ -1178,6 +1250,28 @@ export default function App() {
         onChange={(e) => {
           upload(Array.from(e.target.files || []));
           e.target.value = "";
+        }}
+      />
+      <input
+        hidden
+        type="file"
+        ref={nativeFile}
+        accept=".json"
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (!f) return;
+          try {
+            const trace = await replay(f, db.gamma ?? 1),
+              n = {
+                ...board("Проба пера · " + dateName(), b.project),
+                ...trace,
+              };
+            clear();
+            patch({ boards: [n, ...db.boards], current: n.id });
+          } catch (error) {
+            alert("Не удалось прочитать ink.json: " + error);
+          }
         }}
       />
       <input
@@ -1473,6 +1567,29 @@ export default function App() {
             )}
             {modal === "Фон холста" && (
               <>
+                <div className="row">
+                  {[
+                    ["По теме", ""],
+                    ["Белый", "#ffffff"],
+                    ["Графит", "#22242b"],
+                  ].map(([label, paper]) => (
+                    <button
+                      key={label}
+                      className={(b.paper || "") === paper ? "active" : ""}
+                      onClick={() => update({ paper })}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <label>
+                  Свой цвет
+                  <input
+                    type="color"
+                    value={b.paper || "#ffffff"}
+                    onChange={(e) => update({ paper: e.target.value })}
+                  />
+                </label>
                 <label>
                   Точечная сетка
                   <input
@@ -1510,6 +1627,92 @@ export default function App() {
                     onChange={(e) => update({ dc: e.target.value })}
                   />
                 </label>
+              </>
+            )}
+            {modal === "Проба пера" && (
+              <>
+                <p>
+                  Windows x64 · портативная сборка Rust. Скачайте архив,
+                  распакуйте в папку с правом записи и запустите luma-ink.exe
+                  вручную. Сборка не подписана.
+                </p>
+                <a
+                  className="primary"
+                  href="./Luma-Ink-Windows-x64.zip"
+                  download
+                >
+                  <Download />
+                  Скачать пробу пера (.zip)
+                </a>
+                <label>
+                  Чувствительность · γ {(db.gamma ?? 1).toFixed(2)}
+                  <input
+                    aria-label="Кривая давления"
+                    type="range"
+                    min="0.5"
+                    max="2"
+                    step="0.05"
+                    value={db.gamma ?? 1}
+                    onChange={(e) => patch({ gamma: +e.target.value })}
+                  />
+                </label>
+                <p>
+                  Меньше 1 — мягче, больше 1 — сильнее нажим. Для новых штрихов
+                  пером и импорта записей.
+                </p>
+                <div
+                  style={{
+                    border: "1px dashed var(--purple)",
+                    padding: "20px 8px",
+                    borderRadius: 14,
+                    touchAction: "none",
+                    textAlign: "center",
+                  }}
+                  onPointerMove={(e) => {
+                    if (e.buttons)
+                      Diagnose(
+                        e.pointerType === "pen"
+                          ? `Перо · ${Math.round(e.pressure * 100)}% → ${Math.round(100 * e.pressure ** (db.gamma ?? 1))}% · кнопки ${e.buttons}`
+                          : "Ожидалось перо, получено: " + e.pointerType,
+                      );
+                  }}
+                >
+                  {diagnosis}
+                </div>
+                <button
+                  onClick={() =>
+                    save(
+                      new Blob([JSON.stringify({ gamma: db.gamma ?? 1 })], {
+                        type: "application/json",
+                      }),
+                      "pen-profile.json",
+                    )
+                  }
+                >
+                  <Download />
+                  Скачать pen-profile.json
+                </button>
+                <p>
+                  Для Windows положите профиль рядом с EXE перед запуском.
+                  Настройки драйвера не меняются.
+                </p>
+                <p>
+                  Включите Windows Ink в драйвере Huion. Нарисуйте несколько
+                  штрихов. F2 — давление и история, F3 — толщина, F9 — в трей,
+                  Ctrl+Alt+N — показать окно.
+                </p>
+                <p>
+                  Закройте приложение и выберите data/ink.json. Запись откроется
+                  на новом холсте в текущем проекте.
+                </p>
+                <button onClick={() => nativeFile.current?.click()}>
+                  <Upload />
+                  Открыть ink.json
+                </button>
+                <a href="./Luma-Source.zip" download>
+                  <Download />
+                  Исходники и отчёты
+                </a>
               </>
             )}
             {modal === "Настройки" && (
@@ -1584,10 +1787,10 @@ export default function App() {
                   <HardDrive />
                   Локальные данные и копии
                 </button>
-                <a href="./Luma-Ink-Windows-x64.zip" download>
-                  <Download />
-                  Проба пера · Windows x64 (.zip)
-                </a>
+                <button onClick={() => open("Проба пера")}>
+                  <PenLine />
+                  Проба пера · Windows x64
+                </button>
                 <a href="./Luma-Source.zip" download>
                   <Download />
                   Исходники и документация

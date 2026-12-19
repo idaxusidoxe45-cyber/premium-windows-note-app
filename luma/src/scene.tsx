@@ -1,4 +1,4 @@
-import { getStroke } from "perfect-freehand";
+import { sweep } from "./core";
 import photo from "./positano.jpg";
 export type Pt = [number, number, number?, number?];
 export type Item = {
@@ -25,6 +25,7 @@ export type Item = {
   italic?: boolean;
   art?: string;
   opacity?: number;
+  gamma?: number;
 };
 export const uid = () => crypto.randomUUID(),
   ink = "#252637",
@@ -154,6 +155,7 @@ function Doodle({ name }: { name: string }) {
         <path
           stroke="none"
           fill={name === "mint" ? "#acf0dc" : "#d8c7ff"}
+          className="highlight-strip"
           d="M5 9L94 3L93 10L100 9L97 83L92 85L93 97L1 94L3 83L0 86L3 22L6 21Z"
         />
       );
@@ -234,6 +236,7 @@ function Doodle({ name }: { name: string }) {
 }
 export function shapePoints(o: Item): Pt[] {
   const { w, h, shape: s } = o;
+  if (o.p && o.p.length > 2) return o.p;
   if (s === "Линия" || s === "Стрелка") {
     let a = o.p?.[0] || [0, 0],
       b = o.p?.[1] || [w, h],
@@ -276,22 +279,14 @@ export function shapePoints(o: Item): Pt[] {
   });
 }
 export function path(o: Item) {
-  const ps = getStroke(o.p?.map((p) => [p[0], p[1], p[2] ?? 0.5]) || [], {
-    size: o.size,
-    thinning: o.k === "pen" ? 0.66 : 0,
-    smoothing: 0.55,
-    streamline: 0.32,
-    simulatePressure: false,
-    last: true,
-  });
-  return ps.length ? "M" + ps.map((p) => p.join(" ")).join("L") + "Z" : "";
+  return sweep(o.p ?? [], o.size, o.k === "pen", o.gamma);
 }
 export const transform = (o: Item) =>
   `translate(${o.x} ${o.y}) rotate(${o.r} ${o.w / 2} ${o.h / 2})`;
 export function Draw({ o }: { o: Item }) {
   const { w, h, k, c, size } = o;
   return (
-    <g transform={transform(o)} opacity={o.opacity ?? 1}>
+    <g data-shape={o.shape} transform={transform(o)} opacity={o.opacity ?? 1}>
       {k === "art" ? (
         <svg width={w} height={h} overflow="visible">
           <Doodle name={o.art!} />
@@ -351,6 +346,17 @@ export function Draw({ o }: { o: Item }) {
             {line}
           </text>
         ))
+      ) : k === "shape" && ["Круг", "Эллипс"].includes(o.shape || "") ? (
+        <ellipse
+          cx={w / 2}
+          cy={h / 2}
+          rx={w / 2}
+          ry={h / 2}
+          stroke={c}
+          strokeWidth={size}
+          fill={o.fill ? c : "none"}
+          fillOpacity=".23"
+        />
       ) : k === "shape" ? (
         <polyline
           points={shapePoints(o)

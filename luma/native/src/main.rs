@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![cfg_attr(not(windows), allow(dead_code))]
+mod ink;
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
 use std::{io::Write, sync::Arc};
@@ -35,6 +36,25 @@ impl Book {
         fs::rename(tmp, p)
     }
 }
+#[derive(Deserialize)]
+struct PenProfile {
+    gamma: f64,
+}
+impl PenProfile {
+    fn parse(data: &[u8]) -> io::Result<Self> {
+        let v: Self = serde_json::from_slice(data)?;
+        if !(0.5..=2.).contains(&v.gamma) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "gamma must be in 0.5..2.0",
+            ));
+        }
+        Ok(v)
+    }
+    fn map(&self, p: u32) -> f64 {
+        (p.min(1024) as f64 / 1024.).powf(self.gamma)
+    }
+}
 struct View {
     x: f64,
     y: f64,
@@ -68,6 +88,13 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn profile_limits() {
+        let profile = PenProfile::parse(br#"{"gamma":2}"#).unwrap();
+        assert_eq!(profile.map(512), 0.25);
+        assert_eq!(profile.map(1024), 1.);
+        assert!(PenProfile::parse(br#"{"gamma":0}"#).is_err());
+    }
     #[test]
     fn anchor() {
         let mut v = View {

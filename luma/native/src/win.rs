@@ -1,4 +1,20 @@
 use super::*;
+use ink::Disc;
+use windows_sys::Win32::UI::{HiDpi::*, Shell::*};
+const TRAY: u32 = WM_APP + 7;
+unsafe fn tray(h: HWND, op: u32) -> bool {
+    let mut n: NOTIFYICONDATAW = zeroed();
+    n.cbSize = std::mem::size_of_val(&n) as u32;
+    n.hWnd = h;
+    n.uID = 1;
+    n.uFlags = NIF_MESSAGE | NIF_TIP | NIF_ICON;
+    n.uCallbackMessage = TRAY;
+    n.hIcon = LoadIconW(null_mut(), IDI_APPLICATION);
+    let tip = wide("Luma Ink · Открыть");
+    n.szTip[..tip.len()].copy_from_slice(&tip);
+    Shell_NotifyIconW(op, &n) != 0
+}
+
 use std::{
     cell::RefCell,
     mem::zeroed,
@@ -17,6 +33,11 @@ use windows_sys::Win32::{
 };
 struct Pad {
     book: Book,
+    dirty: Option<RECT>,
+    width: f64,
+    profile: PenProfile,
+    batches: u32,
+    largest: u32,
     writer: mpsc::Sender<Book>,
     surface: Option<Surface>,
     view: View,
@@ -37,8 +58,21 @@ pub unsafe fn error(s: &str) {
     );
 }
 pub unsafe fn run() -> io::Result<()> {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     let mut dir = std::env::current_exe()?;
     dir.pop();
+    let profile =
+        match fs::read(dir.join("pen-profile.json")).and_then(|data| PenProfile::parse(&data)) {
+            Ok(v) => v,
+            Err(e) => {
+                if e.kind() != io::ErrorKind::NotFound {
+                    error(&format!(
+                        "Ошибка pen-profile.json: {e}. Выбрана линейная кривая."
+                    ));
+                }
+                PenProfile { gamma: 1. }
+            }
+        };
     dir.push("data");
     fs::create_dir_all(&dir)?;
     let file = dir.join("ink.json");
@@ -68,6 +102,11 @@ pub unsafe fn run() -> io::Result<()> {
     PAD.with(|p| {
         *p.borrow_mut() = Some(Pad {
             writer,
+            dirty: None,
+            width: 3.5,
+            profile,
+            batches: 0,
+            largest: 0,
             surface: None,
             book,
             view: View {
@@ -95,7 +134,7 @@ pub unsafe fn run() -> io::Result<()> {
     let h = CreateWindowExW(
         0,
         name.as_ptr(),
-        wide("Luma Ink  •  Pen / Mouse   |   Wheel: Zoom   |   Middle: Pan   |   Ctrl+Z / Y")
+        wide("Luma Ink   •   F2: Статистика   |   F3: Толщина   |   F9: В трей   |   Ctrl+Alt+N: Показать")
             .as_ptr(),
         WS_OVERLAPPEDWINDOW | WS_VISIBLE,
         CW_USEDEFAULT,
@@ -109,6 +148,9 @@ pub unsafe fn run() -> io::Result<()> {
     );
     if h.is_null() {
         return Err(io::Error::last_os_error());
+    }
+    if RegisterHotKey(h, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 78) == 0 {
+        error("Ctrl+Alt+N недоступна. Для возврата используйте значок в трее.");
     }
     let mut msg = zeroed();
     loop {
@@ -130,7 +172,39 @@ pub unsafe fn run() -> io::Result<()> {
     }
 }
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if m == WM_HOTKEY || (m == TRAY && matches!(l as u32, WM_LBUTTONUP | WM_RBUTTONUP)) {
+        tray(h, NIM_DELETE);
+        ShowWindow(h, SW_RESTORE);
+        SetForegroundWindow(h);
+        InvalidateRect(h, null(), 0);
+        return 0;
+    }
+    if m == WM_KEYDOWN && w == VK_F9 as usize {
+        if tray(h, NIM_ADD) {
+            PAD.with(|p| {
+                if let Some(a) = p.borrow_mut().as_mut() {
+                    a.surface = None;
+                }
+            });
+            ShowWindow(h, SW_HIDE);
+        } else {
+            error("Не удалось добавить значок в трей");
+        }
+        return 0;
+    }
+    if m == WM_KEYDOWN && w == VK_F2 as usize {
+        let report=PAD.with(|cell|{let pad=cell.borrow();let p=pad.as_ref()?;let s=p.book.strokes.last()?;let mut pressures=s.iter().filter_map(|i|i.pressure);Some(format!("Точек: {}\nДавление: {:?} … {:?}\nПакетов WM_POINTER: {}\nМакс. история: {}\nТолщина просмотра: {} px · γ {}\nNone = данные отсутствуют. Пакеты считаются с последнего начала ввода.",s.len(),pressures.clone().min(),pressures.by_ref().max(),p.batches,p.largest,p.width,p.profile.gamma))});
+        MessageBoxW(
+            h,
+            wide(&report.unwrap_or_else(|| "Сначала нарисуйте штрих".into())).as_ptr(),
+            wide("Luma · Последний штрих").as_ptr(),
+            MB_OK,
+        );
+        return 0;
+    }
     if m == WM_DESTROY {
+        tray(h, NIM_DELETE);
+        UnregisterHotKey(h, 1);
         PostQuitMessage(0);
         return 0;
     }
@@ -176,6 +250,15 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     p.view.y += (y - b) as f64;
                 }
             }
+            WM_KEYDOWN if w == VK_F3 as usize && p.active.is_none() => {
+                p.width = if p.width < 10. {
+                    24.
+                } else if p.width < 50. {
+                    96.
+                } else {
+                    3.5
+                };
+            }
             WM_KEYDOWN if GetKeyState(VK_CONTROL as i32) < 0 && p.active.is_none() => {
                 match w {
                     90 => {
@@ -208,8 +291,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let mut history = vec![latest; n as usize];
                 if n > 1 && GetPointerPenInfoHistory(id, &mut n, history.as_mut_ptr()) == 0 {
                     history.truncate(1);
+                    n = 1;
                     err = Some(io::Error::last_os_error())
                 }
+                p.batches += 1;
+                p.largest = p.largest.max(n);
                 for i in history.iter().take(n as usize).rev() {
                     let mut a = i.pointerInfo.ptPixelLocation;
                     ScreenToClient(h, &mut a);
@@ -256,7 +342,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         if matches!(m, WM_KEYDOWN | WM_MOUSEWHEEL) || p.pan.is_some() {
             p.surface = None;
         }
-        InvalidateRect(h, null(), 0);
+        if let Some(rect) = p.dirty.take().filter(|_| p.surface.is_some()) {
+            InvalidateRect(h, &rect, 0);
+        } else {
+            InvalidateRect(h, null(), 0);
+        }
         true
     });
     if let Some(e) = err {
@@ -270,11 +360,33 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 }
 impl Pad {
     fn begin(&mut self, id: u32) {
+        self.batches = 0;
+        self.largest = 0;
         self.active = Some(id);
         self.redo.clear();
         self.book.strokes.push(Arc::new(vec![]))
     }
     fn push(&mut self, x: i32, y: i32, pressure: Option<u32>, time: u32, flags: u32) {
+        let margin = (self.width * self.view.z).ceil() as i32 + 3;
+        let a = self.dirty.get_or_insert(RECT {
+            left: x,
+            right: x,
+            top: y,
+            bottom: y,
+        });
+        let mut include = |x: i32, y: i32| {
+            a.left = a.left.min(x.saturating_sub(margin));
+            a.right = a.right.max(x.saturating_add(margin));
+            a.top = a.top.min(y.saturating_sub(margin));
+            a.bottom = a.bottom.max(y.saturating_add(margin));
+        };
+        include(x, y);
+        if let Some(last) = self.book.strokes.last().and_then(|s| s.last()) {
+            include(
+                (last.x * self.view.z + self.view.x) as i32,
+                (last.y * self.view.z + self.view.y) as i32,
+            );
+        }
         let (x, y) = self.view.world(x as f64, y as f64);
         if let Some(s) = self.book.strokes.last_mut() {
             Arc::make_mut(s).push(Point {
@@ -299,7 +411,7 @@ impl Pad {
             self.surface = Surface::new(dc, &r)
         }
         if let Some(surface) = self.surface.as_mut() {
-            surface.append(&self.book, &self.view);
+            surface.append(&self.book, &self.view, self.width, &self.profile);
             let a = ps.rcPaint;
             BitBlt(
                 dc,
@@ -327,7 +439,7 @@ struct Surface {
     h: i32,
     stroke: usize,
     next: usize,
-    pens: std::collections::HashMap<i32, HPEN>,
+    previous: Option<Disc>,
 }
 impl Surface {
     unsafe fn new(dc: HDC, r: &RECT) -> Option<Self> {
@@ -358,43 +470,55 @@ impl Surface {
             h: r.bottom,
             stroke: 0,
             next: 0,
-            pens: Default::default(),
+            previous: None,
         })
     }
-    unsafe fn append(&mut self, b: &Book, v: &View) {
-        let screen = |a: &Point| ((a.x * v.z + v.x) as i32, (a.y * v.z + v.y) as i32);
+    unsafe fn append(&mut self, b: &Book, v: &View, width: f64, profile: &PenProfile) {
+        let old_brush = SelectObject(self.dc, GetStockObject(DC_BRUSH));
+        SetDCBrushColor(self.dc, 0x473129);
+        let old_pen = SelectObject(self.dc, GetStockObject(NULL_PEN));
         for (i, s) in b.strokes.iter().enumerate().skip(self.stroke) {
-            let start = if i == self.stroke { self.next } else { 0 };
-            for j in start..s.len() {
-                let a = &s[j];
-                let (x, y) = screen(a);
-                let (u, t) = if j > 0 {
-                    screen(&s[j - 1])
-                } else {
-                    (x.saturating_sub(1), y)
-                };
-                let width = ((1. + a.pressure.unwrap_or(450).min(1024) as f64 / 180.) * v.z)
-                    .round()
-                    .max(1.) as i32;
-                if x.max(u) < -width
-                    || x.min(u) > self.w + width
-                    || y.max(t) < -width
-                    || y.min(t) > self.h + width
-                {
-                    continue;
+            if i != self.stroke {
+                self.next = 0;
+                self.previous = None;
+            }
+            for a in &s[self.next..] {
+                let d = Disc::new(
+                    a.x * v.z + v.x,
+                    a.y * v.z + v.y,
+                    a.pressure.map(|p| profile.map(p)),
+                    width * v.z,
+                    self.previous,
+                );
+                if let Some(q) = self.previous.and_then(|p| p.bridge(d)) {
+                    let pts = q.map(|(x, y)| POINT {
+                        x: x.round() as i32,
+                        y: y.round() as i32,
+                    });
+                    Polygon(self.dc, pts.as_ptr(), 4);
+                    if d.r < 0.8 {
+                        let pen = SelectObject(self.dc, GetStockObject(DC_PEN));
+                        SetDCPenColor(self.dc, 0x473129);
+                        MoveToEx(self.dc, pts[0].x, pts[0].y, null_mut());
+                        LineTo(self.dc, pts[1].x, pts[1].y);
+                        SelectObject(self.dc, pen);
+                    }
                 }
-                let pen = *self
-                    .pens
-                    .entry(width)
-                    .or_insert_with(|| CreatePen(PS_SOLID, width, 0x473129));
-                let old = SelectObject(self.dc, pen);
-                MoveToEx(self.dc, u, t, null_mut());
-                LineTo(self.dc, x, y);
-                SelectObject(self.dc, old);
+                let r = d.r.max(0.65);
+                Ellipse(
+                    self.dc,
+                    (d.x - r).floor() as i32,
+                    (d.y - r).floor() as i32,
+                    (d.x + r).ceil() as i32,
+                    (d.y + r).ceil() as i32,
+                );
+                self.previous = Some(d);
             }
             self.stroke = i;
             self.next = s.len();
         }
+        SelectObject(self.dc, old_pen);
+        SelectObject(self.dc, old_brush);
     }
 }
 impl Drop for Surface {
@@ -402,9 +526,7 @@ impl Drop for Surface {
         unsafe {
             SelectObject(self.dc, self.old);
             DeleteObject(self.bmp);
-            for pen in self.pens.values() {
-                DeleteObject(*pen);
-            }
+
             DeleteDC(self.dc);
         }
     }
