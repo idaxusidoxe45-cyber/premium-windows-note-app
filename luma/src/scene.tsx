@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { sweep } from "./core";
 import photo from "./positano.jpg";
 export type Pt = [number, number, number?, number?];
@@ -26,10 +27,11 @@ export type Item = {
   art?: string;
   opacity?: number;
   gamma?: number;
+  cuts?: [number, number, number, number, number][];
 };
 export const uid = () => crypto.randomUUID(),
   ink = "#252637",
-  violet = "#8461ef";
+  violet = "#109d96";
 export function item(
   k: string,
   x: number,
@@ -89,16 +91,26 @@ export function sample() {
       ],
     ),
     item("photo", 489, 186, 327, 320, { r: 6, src: photo }),
-    art("tape", 580, 155, 172, 48, -4),
+    art("tape", 580, 161, 165, 43, -4),
     art("arrow", 454, 496, 110, 83),
     text("Хочу сюда!", 524, 565, 188, 39, -6, violet, true),
     art("heart", 708, 558, 57, 49, 9),
+    art("sparks", 821, 165, 56, 58, 8),
+    art("sparks", 425, 346, 41, 43, -16),
   ];
 }
 function Doodle({ name }: { name: string }) {
   let body;
   let view = "0 0 100 100";
   switch (name) {
+    case "sparks":
+      body = (
+        <g fill="#ffcc55" stroke="#efa822" strokeWidth="3">
+          <path d="M32 5Q36 43 57 46Q36 51 32 86Q29 53 6 46Q29 40 32 5Z" />
+          <path d="M76 46Q79 65 91 69Q79 72 76 91Q73 73 61 69Q73 66 76 46Z" />
+        </g>
+      );
+      break;
     case "sun":
       body = (
         <g stroke="#f7ae22" strokeWidth="3.8">
@@ -126,12 +138,12 @@ function Doodle({ name }: { name: string }) {
             d="M4 96Q42 109 62 83C87 48 30 59 51 85Q81 114 115 54"
           />
           <path
-            fill="#ded3ff"
+            fill="#c4f4f1"
             strokeWidth="3"
             d="M87 36L173 6L142 78L122 54L109 69L110 46Z"
           />
           <path
-            fill="#aa93fc"
+            fill="#53c3bf"
             strokeWidth="2.7"
             d="M109 69L110 46L173 6L117 51Z"
           />
@@ -143,7 +155,7 @@ function Doodle({ name }: { name: string }) {
       view = "0 0 510 22";
       body = (
         <path
-          stroke="#bca4ff"
+          stroke="#67d4c8"
           strokeWidth="5"
           d="M3 13Q185 -1 505 9 M40 17Q228 6 410 13"
         />
@@ -154,7 +166,7 @@ function Doodle({ name }: { name: string }) {
       body = (
         <path
           stroke="none"
-          fill={name === "mint" ? "#acf0dc" : "#d8c7ff"}
+          fill={name === "mint" ? "#acf0dc" : "#ffe79a"}
           className="highlight-strip"
           d="M5 9L94 3L93 10L100 9L97 83L92 85L93 97L1 94L3 83L0 86L3 22L6 21Z"
         />
@@ -163,12 +175,12 @@ function Doodle({ name }: { name: string }) {
     case "route":
       view = "0 0 34 152";
       body = (
-        <g stroke="#9063f4" strokeWidth="3.4">
+        <g stroke="#0aa79a" strokeWidth="3.4">
           <path strokeDasharray="4 7" d="M16 27L16 123" />
           {[0, 58, 116].map((y) => (
             <g key={y} transform={`translate(0 ${y})`}>
               <path fill="white" d="M16 31C-23 -5 55 -6 16 31Z" />
-              <circle cx="16" cy="14" r="3.2" fill="#9063f4" stroke="none" />
+              <circle cx="16" cy="14" r="3.2" fill="#0aa79a" stroke="none" />
             </g>
           ))}
         </g>
@@ -210,7 +222,7 @@ function Doodle({ name }: { name: string }) {
     case "tape":
       body = (
         <path
-          fill="#d2baff"
+          fill="#95e1d5"
           fillOpacity=".76"
           stroke="none"
           d="M1 6L99 1L98 13L100 18L98 30L100 42L98 59L100 75L98 85L99 96L0 100L2 86L0 70L2 59L0 49L2 34L0 19Z"
@@ -285,6 +297,7 @@ export const transform = (o: Item) =>
   `translate(${o.x} ${o.y}) rotate(${o.r} ${o.w / 2} ${o.h / 2})`;
 export function Draw({ o }: { o: Item }) {
   const { w, h, k, c, size } = o;
+  const maskId = useId();
   return (
     <g data-shape={o.shape} transform={transform(o)} opacity={o.opacity ?? 1}>
       {k === "art" ? (
@@ -329,7 +342,9 @@ export function Draw({ o }: { o: Item }) {
       ) : k === "image" || k === "pdf" ? (
         <>
           <image width={w} height={h} href={o.src} preserveAspectRatio="none" />
-          {o.notes?.[o.page!]?.map((n) => <Draw key={n.id} o={n} />)}
+          {o.notes?.[o.page!]?.map((n) => (
+            <Draw key={n.id} o={n} />
+          ))}
         </>
       ) : k === "text" ? (
         o.t?.split("\n").map((line, i) => (
@@ -370,7 +385,43 @@ export function Draw({ o }: { o: Item }) {
           fillOpacity=".23"
         />
       ) : (
-        <path d={path(o)} fill={c} />
+        <>
+          {o.cuts?.length ? (
+            <mask
+              id={maskId}
+              maskUnits="userSpaceOnUse"
+              x={-size}
+              y={-size}
+              width={w + 2 * size}
+              height={h + 2 * size}
+            >
+              <rect
+                x={-size}
+                y={-size}
+                width={w + 2 * size}
+                height={h + 2 * size}
+                fill="white"
+              />
+              {o.cuts.map(([x1, y1, x2, y2, r], i) => (
+                <line
+                  key={i}
+                  x1={x1}
+                  y1={y1}
+                  x2={x2}
+                  y2={y2}
+                  strokeWidth={r * 2}
+                  stroke="black"
+                  strokeLinecap="round"
+                />
+              ))}
+            </mask>
+          ) : null}
+          <path
+            d={path(o)}
+            fill={c}
+            mask={o.cuts?.length ? `url(#${maskId})` : undefined}
+          />
+        </>
       )}
     </g>
   );
@@ -441,6 +492,13 @@ export function hit(o: Item, poly: Pt[], rad = 0) {
             [0, h],
             [0, 0],
           ] as Pt[]);
+  if (
+    poly.length <= 2 &&
+    o.cuts?.some(([x, y, u, v, r]) =>
+      ps.every((p) => dist(p, [x, y], [u, v]) + rad <= r),
+    )
+  )
+    return false;
   const margin = rad + (o.p || o.k === "shape" ? o.size / 2 : 0);
   if (((!o.p && o.k !== "shape") || o.fill) && ps.some((p) => inside(p, line)))
     return true;
@@ -470,6 +528,7 @@ export function scale(o: Item, f: number): Item {
     w: o.w * f,
     h: o.h * f,
     size: o.size * f,
+    cuts: o.cuts?.map(([x, y, u, v, r]) => [x * f, y * f, u * f, v * f, r * f]),
     p: o.p?.map(([x, y, c, t]) => [x * f, y * f, c, t]),
     notes:
       o.notes &&
@@ -480,4 +539,75 @@ export function scale(o: Item, f: number): Item {
         ]),
       ),
   };
+}
+
+// Match Disc::new's pressure response for picking, without altering the renderer.
+// A local luminance mask removes only the swept disk, even on very wide ink.
+export function eraseInk(
+  o: Item,
+  from: Pt,
+  to: Pt,
+  radius: number,
+  partial: boolean,
+): Item[] {
+  if (!o.p || !["pen", "marker", "highlight"].includes(o.k))
+    return hit(o, [from, to], radius) ? [] : [o];
+  const a = local(o, from),
+    b = local(o, to);
+  const pad = radius + o.size;
+  if (
+    Math.max(a[0], b[0]) < -pad ||
+    Math.max(a[1], b[1]) < -pad ||
+    Math.min(a[0], b[0]) > o.w + pad ||
+    Math.min(a[1], b[1]) > o.h + pad
+  )
+    return [o];
+  if (
+    o.cuts?.some(([x, y, u, v, r]) =>
+      [a, b].every((p) => dist(p, [x, y], [u, v]) + radius <= r),
+    )
+  )
+    return [o];
+  let last = 0;
+  for (let i = 0; i < o.p.length; i++) {
+    const p = o.p[i],
+      q = o.p[i - 1] || p;
+    const width =
+      o.size *
+      (o.k === "pen"
+        ? 0.17 + 0.66 * Math.min(1, Math.max(0, p[2] ?? 0.5)) ** (o.gamma ?? 1)
+        : 0.5);
+    const travel = Math.hypot(p[0] - q[0], p[1] - q[1]);
+    const next = i
+      ? Math.max(last - travel * 0.45, Math.min(last + travel * 0.45, width))
+      : width;
+    const gap = (t: number) =>
+      dist([q[0] + (p[0] - q[0]) * t, q[1] + (p[1] - q[1]) * t], a, b) -
+      radius -
+      last -
+      (next - last) * t;
+    let touches = gap(1) <= 0;
+    if (!touches && i && gap(0) <= travel * 1.45) {
+      // Convex distance to the swept capsule, minus interpolated nib radius.
+      let l = 0,
+        h = 1;
+      for (let j = 0; j < 18; j++) {
+        const d = (h - l) / 3;
+        if (gap(l + d) < gap(h - d)) h -= d;
+        else l += d;
+      }
+      touches = gap((l + h) / 2) <= 0;
+    }
+    if (touches)
+      return partial
+        ? [
+            {
+              ...o,
+              cuts: [...(o.cuts || []), [a[0], a[1], b[0], b[1], radius]],
+            },
+          ]
+        : [];
+    last = next;
+  }
+  return [o];
 }

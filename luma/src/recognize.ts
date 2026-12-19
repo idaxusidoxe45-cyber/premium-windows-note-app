@@ -25,71 +25,108 @@ function simplify(ps: Pt[], epsilon: number, depth = 0): Pt[] {
         ...simplify(ps.slice(k), epsilon, depth + 1),
       ];
 }
+// Resample by distance, not time: stationary pressure samples have no weight.
+function uniform(input: Pt[], step: number) {
+  const points = [input[0]];
+  for (const p of input.slice(1))
+    if (dist(p, points.at(-1)!) >= step) points.push(p);
+  const lengths = [0];
+  for (let i = 1; i < points.length; i++)
+    lengths.push(lengths[i - 1] + dist(points[i - 1], points[i]));
+  const length = lengths.at(-1)!;
+  let j = 1;
+  return Array.from({ length: 129 }, (_, i): Pt => {
+    const s = (length * i) / 128;
+    while (j < points.length - 1 && lengths[j] < s) j++;
+    const a = points[j - 1],
+      d = vector(a, points[j]),
+      t = (s - lengths[j - 1]) / (lengths[j] - lengths[j - 1]);
+    return [a[0] + t * d[0], a[1] + t * d[1]];
+  });
+}
 export function recognize(
-  ps: Pt[],
+  raw: Pt[],
   zoom: number,
   c: string,
   size: number,
+  report?: (candidate: string, reason: string) => void,
 ): Item | null {
-  if (ps.length < 4) return null;
+  const reject = (candidate: string, reason: string) => {
+    report?.(candidate, reason);
+    return null;
+  };
+  const box = bounds(raw),
+    extent = Math.max(box.w, box.h);
+  if (raw.length < 2 || extent * zoom < 38)
+    return reject("—", "Слишком короткий штрих");
+  const ps = uniform(raw, Math.max(1.35 / zoom, extent * 0.009));
   const a = ps[0],
-    b = ps[ps.length - 1],
+    b = ps.at(-1)!,
     span = dist(a, b),
-    { x, y, w, h } = bounds(ps),
+    axis = vector(a, b);
+  const { x, y, w, h } = bounds(ps),
     big = Math.max(w, h),
     small = Math.min(w, h);
-  if (big * zoom < 62) return null;
-  const len = ps.slice(1).reduce((n, p, i) => n + dist(ps[i], p), 0);
-  if (len > 4.6 * big) return null;
   const make = (shape: string, p: Pt[]) =>
     stroke(p, { shape, k: "shape", size, c });
-  const q = simplify(ps, Math.max(2.7 / zoom, big * 0.034));
-  if (q.length === 2 && span * zoom > 65 && len < 1.085 * span)
-    return make("Линия", [a, b]);
-  if (span > small * 0.29 || small * zoom < 44) {
-    // Arrow: dominant shaft, two backward wings on opposite sides of its axis.
-    if (q.length >= 4 && q.length <= 6) {
-      const tip = q[1],
-        shaft = vector(a, tip),
-        l = dist(a, tip),
-        v = vector(tip, q[2]),
-        u = vector(tip, b);
-      if (
-        l > 0.8 * big &&
-        len < 2.5 * l &&
-        det(shaft, v) * det(shaft, u) < 0 &&
-        [u, v].every(
-          (t) =>
-            dot(shaft, t) < -0.045 * l * l &&
-            Math.abs(det(shaft, t)) > 0.038 * l * l &&
-            dot(t, t) < 0.18 * l * l,
-        )
-      )
-        return make("Стрелка", [a, tip]);
-    }
+  const q = simplify(ps, big * 0.047);
+  const length = (v: Pt[]) =>
+    v.slice(1).reduce((s, p, i) => s + dist(p, v[i]), 0);
+  const len = length(simplify(ps, big * 0.017));
+  if (span > big * 0.38 || small * zoom < 23) {
+    // Find the shaft tip independently of the order of the wing strokes.
+    const tip = ps.reduce((u, v) => (dist(a, u) > dist(a, v) ? u : v)),
+      shaft = vector(a, tip),
+      l = dist(a, tip);
+    const wings = ps
+      .slice(ps.findIndex((p) => dist(a, p) >= l * 0.94))
+      .map((p) => vector(tip, p))
+      .filter((d) => dot(d, shaft) < -0.035 * l * l && dot(d, d) < 0.25 * l * l)
+      .map((d) => det(shaft, d) / (l * l));
     if (
-      q.length < 3 ||
-      q.length > 6 ||
-      span < big * 0.78 ||
-      len > span * 1.85 ||
-      small * zoom < 30
+      l > big * 0.78 &&
+      len < 2.7 * l &&
+      Math.min(...wings) < -0.038 &&
+      Math.max(...wings) > 0.038 &&
+      dist(tip, b) < 0.52 * l
     )
-      return null;
-    for (let i = 1; i < q.length; i++) {
-      if (dist(q[i - 1], q[i]) < big * 0.16) return null;
-      if (i > 1) {
-        const u = vector(q[i - 2], q[i - 1]),
-          v = vector(q[i - 1], q[i]);
-        if (
-          Math.abs(det(u, v)) < 0.4 * Math.sqrt(dot(u, u) * dot(v, v)) ||
-          dot(u, v) < -0.79 * Math.sqrt(dot(u, u) * dot(v, v))
-        )
-          return null;
-      }
-    }
-    return make("Ломаная", q);
+      return make("Стрелка", [a, tip]);
+    const errors = ps.map(
+      (p) => Math.abs(det(axis, vector(a, p))) / (span * span || 1),
+    );
+    if (
+      span > 0.89 * big &&
+      len < span * 1.22 &&
+      Math.max(...errors) < 0.113 &&
+      errors.reduce((s, d) => s + d, 0) / ps.length < 0.053
+    )
+      return make("Линия", [a, b]);
+    if (
+      q.length >= 3 &&
+      q.length <= 6 &&
+      span > big * 0.8 &&
+      len < span * 1.8 &&
+      small * zoom >= 30 &&
+      q.slice(1).every((p, i) => {
+        const u = vector(q[i], p),
+          v = vector(p, q[i + 2] || a),
+          m = Math.sqrt(dot(u, u) * dot(v, v));
+        return (
+          dist(q[i], p) > big * 0.16 &&
+          (i === q.length - 2 ||
+            (Math.abs(det(u, v)) > 0.4 * m && dot(u, v) > -0.79 * m))
+        );
+      })
+    )
+      return make("Ломаная", q);
+    return reject("Линия / стрелка", "Неровная ось или незамкнутый контур");
   }
-  const rect = (name: string, equal: boolean) => {
+  if (len > 6.6 * big || small < big * 0.16)
+    return reject(
+      "Контур",
+      "Слишком много повторных проходов или узкий контур",
+    );
+  const rect = (name: string, equal = false) => {
     const d = (w + h) / 2;
     return make(
       name,
@@ -104,36 +141,109 @@ export function recognize(
           ],
     );
   };
-  const equal = small > 0.9 * big;
-  let radial = 0,
-    edge = 0;
-  for (let i = 1; i < ps.length; i++) {
-    const u = ((ps[i][0] - x) * 2) / w - 1,
-      v = ((ps[i][1] - y) * 2) / h - 1,
-      weight = dist(ps[i - 1], ps[i]) / len;
-    radial += Math.abs(Math.hypot(u, v) - 1) * weight;
-    edge += (1 - Math.max(Math.abs(u), Math.abs(v))) * weight;
+  // Start at an extremal vertex so a mid-edge pen-down doesn't add a corner.
+  const center: Pt = [x + w / 2, y + h / 2];
+  const k = ps.indexOf(
+    ps.reduce((u, v) => (dist(u, center) > dist(v, center) ? u : v)),
+  );
+  const ring = [...ps.slice(k), ...ps.slice(0, k + 1)];
+  const vertices = (t: number) => simplify(ring, big * t).slice(0, -1);
+  const v = vertices(0.052);
+  // A rounded corner sometimes becomes two short bevel endpoints. Keep
+  // the stronger turn, including when the bevel crosses the ring seam.
+  while (v.length > 3) {
+    const count = v.length;
+    const k = v.findIndex((p, i) => dist(p, v[(i + 1) % count]) < big * 0.135);
+    if (k < 0) break;
+    const strength = (i: number) => {
+      const a = vector(v[i], v[(i + 1) % count]),
+        b = vector(v[i], v[(i + count - 1) % count]);
+      return dot(a, b) / (Math.sqrt(dot(a, a) * dot(b, b)) || 1);
+    };
+    const j = (k + 1) % count;
+    v.splice(strength(k) > strength(j) ? j : k, 1);
   }
-  const ratio = (len + span) / (w + h);
-  if (edge < 0.048 && ratio > 1.81 && ratio < 2.18)
-    return rect(equal ? "Квадрат" : "Прямоугольник", equal);
-  if (radial < 0.065 && ratio > 1.43 && ratio < 1.96 && q.length >= 8)
-    return rect(equal ? "Круг" : "Эллипс", equal);
-  const v = simplify([...ps, a], big * 0.05).slice(0, -1);
-  if (v.length < 3 || v.length > 10) return null;
-  const next = (i: number) => v[i % v.length];
+  const n = v.length;
+  const next = (i: number) => v[i % n];
   const turns = v.map((p, i) =>
     det(vector(p, next(i + 1)), vector(next(i + 1), next(i + 2))),
   );
-  const perimeter = v.reduce((s, p, i) => s + dist(p, next(i + 1)), 0);
+  const convex = turns.every((t) => t * turns[0] > 0);
+  const ratio = (len + span) / (w + h);
+  const equal = small > 0.865 * big;
+  const radial = ps.map(([u, t]) =>
+    Math.abs(
+      Math.hypot(((u - center[0]) * 2) / w, ((t - center[1]) * 2) / h) - 1,
+    ),
+  );
+  if ((ratio > 2.07 || (n >= 9 && !convex)) && ratio < 3.45) {
+    const peaks = vertices(0.074);
+    const outer = peaks.filter((p) => dist(p, center) > 0.34 * big);
+    const angles = outer
+      .map((p) => Math.atan2(p[1] - center[1], p[0] - center[0]))
+      .sort((a, b) => a - b);
+    if (
+      outer.length === 5 &&
+      angles.every(
+        (t, i) => (angles[i + 1] ?? angles[0] + Math.PI * 2) - t > 0.56,
+      ) &&
+      ((ratio > 2.07 && peaks.length <= 6) || peaks.length >= 9)
+    )
+      return rect("Звезда");
+    return reject("Звезда", "Не найдено пять раздельных лучей");
+  }
   if (
-    len > perimeter * 1.13 ||
-    v.some((p, i) => dist(p, next(i + 1)) < big * 0.12)
+    n === 4 &&
+    convex &&
+    ratio > 1.68 &&
+    v.every(
+      (p, i) =>
+        Math.abs(dot(vector(p, next(i + 1)), vector(p, next(i + 3)))) <
+        0.36 * dist(p, next(i + 1)) * dist(p, next(i + 3)),
+    )
   )
-    return null;
-  if (v.length === 10 && turns.every((t, i) => t * turns[(i + 1) % 10] < 0))
-    return rect("Звезда", false);
-  if (v.length === 5 && ratio > 2.15) return rect("Звезда", false);
-  if (!turns.every((t) => t * turns[0] > 0) || ratio > 2.15) return null;
-  return make(v.length === 3 ? "Треугольник" : "Многоугольник", [...v, v[0]]);
+    return rect(equal ? "Квадрат" : "Прямоугольник", equal);
+  // Flat sides distinguish a deliberately drawn polygon from a sampled circle.
+  const perimeter = length([...v, v[0]]);
+  const polygon =
+    n >= 3 &&
+    n <= 9 &&
+    convex &&
+    len < perimeter * 1.19 &&
+    v.every((p, i) => dist(p, next(i + 1)) > 0.135 * big);
+  // Average fit is less sensitive to one shaky point than a second
+  // simplification pass. A circle also simplifies to ~8 vertices but its
+  // samples consistently bow away from the inscribed polygon.
+  const flat =
+    polygon &&
+    ps.reduce(
+      (sum, p) =>
+        sum +
+        Math.min(
+          ...v.map((u, i) => {
+            const side = vector(u, next(i + 1)),
+              d = vector(u, p);
+            const t = Math.max(0, Math.min(1, dot(side, d) / dot(side, side)));
+            return Math.hypot(d[0] - t * side[0], d[1] - t * side[1]);
+          }),
+        ),
+      0,
+    ) /
+      ps.length <
+      big * (n <= 6 ? 0.019 : 0.012);
+  if (polygon && flat && n <= 8)
+    return make(n === 3 ? "Треугольник" : "Многоугольник", [...v, v[0]]);
+  if (
+    ratio > 1.31 &&
+    ratio < 2.02 &&
+    radial.reduce((s, d) => s + d, 0) / ps.length < 0.112 &&
+    Math.max(...radial) < 0.36
+  )
+    return rect(equal ? "Круг" : "Эллипс", equal);
+  if (polygon)
+    return make(n === 3 ? "Треугольник" : "Многоугольник", [...v, v[0]]);
+  return reject(
+    "Эллипс / многоугольник",
+    "Нестабильный радиус или лишние углы",
+  );
 }

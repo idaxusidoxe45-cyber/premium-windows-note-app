@@ -56,7 +56,7 @@ import { Board, start, type BoardData } from "./Board";
 import { item, uid, sample, ink, scale, type Item, type Pt } from "./scene";
 import { load, renderPage, save, exportBoard } from "./files";
 const colors = [ink, "#8759f5", "#ff6975", "#28bd99", "#458fff"],
-  folders = ["#9276fc", "#f5b552", "#53c8a4", "#6da4ff", "#f587aa"];
+  folders = ["#20b5a5", "#f5b552", "#9383ee", "#6da4ff", "#f587aa"];
 const tools = [
   ["select", "Выбор", MousePointer2],
   ["hand", "Рука", Hand],
@@ -98,7 +98,7 @@ const board = (
   cam: start,
   grid: true,
   spacing: 24,
-  dot: 1,
+  dot: 0.9,
   dc: "#d9dbe6",
   updated: Date.now(),
 });
@@ -129,6 +129,8 @@ function initial() {
     quick: true,
     gamma: 1,
     hold: true,
+    diagnostics: false,
+    partial: false,
     delay: 570,
     sliders: true,
     vertical: false,
@@ -154,24 +156,44 @@ function dateName() {
 }
 function Logo() {
   return (
-    <svg viewBox="0 0 40 40" width="37" height="37" fill="none">
+    <svg
+      width="36"
+      height="36"
+      viewBox="0 0 40 40"
+      fill="none"
+      aria-hidden="true"
+    >
       <defs>
-        <linearGradient id="logo" x2=".95" y2="1">
-          <stop stopColor="#afa0ff" />
-          <stop offset=".52" stopColor="#8454fb" />
-          <stop offset="1" stopColor="#5633d5" />
+        <linearGradient id="wave" x2=".7" y2="1">
+          <stop stopColor="#42dfcb" />
+          <stop offset="1" stopColor="#00776f" />
         </linearGradient>
       </defs>
+      <path d="M3 28 12 7C16 -1 29 0 26 9L15 35Q0 39 3 28" fill="url(#wave)" />
       <path
-        d="M3 29L14 7C18 -1 30 2 26 12L18 28L35 19C40 17 41 24 36 28L24 36C19 39 13 38 10 36L5 34Q2 33 3 29"
-        fill="url(#logo)"
+        d="M4 34Q8 35 17 26L26 18Q33 12 38 20L29 32Q26 37 19 37H10Q6 37 4 34"
+        fill="#15bcae"
       />
       <path
-        d="M3 30C4 36 13 31 20 27L32 19C39 15 41 23 36 28L24 36C16 40 3 37 3 30"
-        fill="#9978ff"
+        d="M5 34Q12 37 21 30Q32 21 39 28L34 34Q31 38 22 38H11Q6 38 5 34"
+        fill="#087e80"
       />
-      <path d="M18 27L27 10C30 5 36 10 33 15L29 21Z" fill="#c1a8ff" />
     </svg>
+  );
+}
+function Range(props: React.InputHTMLAttributes<HTMLInputElement>) {
+  const min = Number(props.min ?? 0),
+    max = Number(props.max ?? 100);
+  return (
+    <input
+      {...props}
+      type="range"
+      style={
+        {
+          "--fill": `${(100 * (Number(props.value) - min)) / (max - min)}%`,
+        } as React.CSSProperties
+      }
+    />
   );
 }
 export default function App() {
@@ -657,8 +679,7 @@ export default function App() {
     <>
       <label>
         Толщина <strong>{size} px</strong>
-        <input
-          type="range"
+        <Range
           min="1"
           max={tool === "eraser" ? 90 : 128}
           value={size}
@@ -667,6 +688,22 @@ export default function App() {
           }
         />
       </label>
+      {tool === "eraser" && (
+        <>
+          <div className="row modes">
+            {["Весь штрих", "Частично"].map((s, i) => (
+              <button
+                key={s}
+                className={Boolean(db.partial) === Boolean(i) ? "active" : ""}
+                onClick={() => patch({ partial: Boolean(i) })}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+          {db.partial && <p>Частично стираются только рукописные штрихи.</p>}
+        </>
+      )}
       {tool === "shape" && (
         <>
           <div className="choices">
@@ -992,6 +1029,9 @@ export default function App() {
             }}
             gamma={db.gamma ?? 1}
             hold={db.hold ?? true}
+            diagnostics={db.diagnostics ?? false}
+            partial={db.partial ?? false}
+            eraserSize={db.sizes.eraser ?? 20}
             delay={db.delay || 570}
             sliders={db.sliders}
             select={I}
@@ -1143,6 +1183,7 @@ export default function App() {
                 <div className="slot" key={s}>
                   {(i === 2 || i === 6) && <i />}
                   <button
+                    aria-pressed={s === tool}
                     title={name}
                     className={
                       s === tool || (s === "pen" && tool === "marker")
@@ -1162,6 +1203,24 @@ export default function App() {
               ))}
               <i />
               {palette}
+              {["pen", "eraser", "marker", "highlight", "shape"].includes(
+                tool,
+              ) && (
+                <button
+                  title="Толщина и параметры"
+                  className="nib"
+                  onClick={() => toggle("tool")}
+                >
+                  <span
+                    style={{
+                      width: Math.min(13, 3 + Math.sqrt(size)),
+                      background: tool === "eraser" ? "transparent" : color,
+                    }}
+                  />
+                  {size} px
+                  <ChevronDown />
+                </button>
+              )}
             </div>
             {["tool", "palette"].includes(pop) && (
               <div
@@ -1600,8 +1659,7 @@ export default function App() {
                 </label>
                 <label>
                   Расстояние
-                  <input
-                    type="range"
+                  <Range
                     value={b.spacing}
                     min={12}
                     max={60}
@@ -1610,8 +1668,7 @@ export default function App() {
                 </label>
                 <label>
                   Размер
-                  <input
-                    type="range"
+                  <Range
                     min=".4"
                     max="3"
                     step=".1"
@@ -1646,9 +1703,9 @@ export default function App() {
                 </a>
                 <label>
                   Чувствительность · γ {(db.gamma ?? 1).toFixed(2)}
-                  <input
+                  <Range
                     aria-label="Кривая давления"
-                    type="range"
+
                     min="0.5"
                     max="2"
                     step="0.05"
@@ -1739,6 +1796,7 @@ export default function App() {
                   [
                     ["quick", "Быстрый текст"],
                     ["hold", "Фигуры при удержании пера"],
+                    ["diagnostics", "Диагностика Draw & Hold"],
                     ["vertical", "Вертикальная панель"],
                     ["sliders", "Навигация X / Y"],
                     ["glass", "Стеклянные панели"],
@@ -1749,7 +1807,7 @@ export default function App() {
                     {s}
                     <input
                       type="checkbox"
-                      checked={db[k] ?? true}
+                      checked={db[k] ?? k !== "diagnostics"}
                       onChange={() =>
                         patch({
                           [k]: !db[k],
@@ -1762,8 +1820,7 @@ export default function App() {
                 {db.hold && (
                   <label>
                     Задержка · {db.delay} мс
-                    <input
-                      type="range"
+                    <Range
                       min="300"
                       max="1200"
                       value={db.delay}
