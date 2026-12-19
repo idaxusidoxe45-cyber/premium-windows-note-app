@@ -1,0 +1,1 @@
+Разделять результаты стенда и Rust. В native: cargo fmt --check, cargo clippy, cargo test, cargo build --release на Windows. В корне npm ci, npm run build. Не менять схему данных без теста миграции на копии. Обновлять STATUS.md после проверок.

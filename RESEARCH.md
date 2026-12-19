@@ -1,0 +1,9 @@
+# Предварительное сравнение (не бенчмарк)
+- [GPUI](https://github.com/zed-industries/gpui): DirectX, гибкая стилизация и анимация. До 1.0, риск несовместимых изменений, лицензию сверять для конкретной ревизии (отдельный проект Apache-2.0).
+- [Slint](https://slint.dev): декларативные переходы, несколько бэкендов, GPL/royalty-free с условиями/коммерческая. Дополнительная граница между декларативной сценой и чернилами.
+- [Iced](https://github.com/iced-rs/iced): MIT, Canvas, wgpu/tiny-skia, подходит для панелей, потребуется мост к Win32 сообщениям.
+- [egui](https://github.com/emilk/egui): MIT/Apache, custom paint callbacks, быстрый прототип панелей, immediate mode требует контролировать запросы повторной отрисовки.
+- [winit](https://docs.rs/winit/latest/winit/) Apache-2.0 + wgpu MIT/Apache: Wait + request_redraw, собственные проходы и управление surface; виджеты и анимации отдельно. Не гарантирует чтение всей истории пера до следующего сообщения.
+- Win32 через windows-sys MIT/Apache + Direct2D: прямой доступ к HWND, DWM и вводу, нет дополнительного UI runtime; цена — ручная интеграция DPI, accessibility и текста. Для изоляции ввода сначала GDI без blur. Сравнить Direct2D с wgpu на одних записях до выбора GPU backend. RAM, холодный запуск, GPU и размер равноценных релизов не измерены. Аудит issues и отзывов не закончен.
+- [WM_POINTER](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getpointerpeninfohistory): читать в обработчике, история в обратном порядке, текущая точка уже включена. Не выводить число уровней из спецификации Huion.
+- [pdfium-render](https://docs.rs/crate/pdfium-render/latest) не поставляет движок. Для Windows сравнить Windows.Data.Pdf без DLL и PDFium с закреплённой версией x64, лицензиями зависимостей и обновлением вместе с программой; при ошибке загрузки сохранить оригинал. В независимом макете [PDF.js](https://mozilla.github.io/pdf.js/examples/).
