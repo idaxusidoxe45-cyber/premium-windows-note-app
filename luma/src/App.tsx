@@ -1,6 +1,6 @@
 import { coast } from "./motion";
 import { replay } from "./replay";
-import { useState, useRef, useEffect, type CSSProperties } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, type CSSProperties } from "react";
 import { get, set } from "idb-keyval";
 import {
   PanelLeft,
@@ -276,7 +276,7 @@ export default function App() {
       window.removeEventListener("resize", resize);
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!ready) return;
     const n = ++seq.current;
     S("Сохранение…");
@@ -286,7 +286,9 @@ export default function App() {
         .then(() => {
           if (n === seq.current) S("Сохранено локально");
         })
-        .catch(() => S("Ошибка записи — сделайте копию"));
+        .catch(() => {
+          if (n === seq.current) S("Ошибка записи — сделайте копию");
+        });
     };
     if (savedItems.current !== b.items) {
       flush();
@@ -299,10 +301,16 @@ export default function App() {
         flush();
       }
     };
+    const onVisibility = () => {
+      if (document.hidden) saveOnce();
+    };
     const timer = setTimeout(saveOnce, 180);
+    document.addEventListener("visibilitychange", onVisibility);
+    onVisibility();
     window.addEventListener("pagehide", saveOnce);
     return () => {
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", saveOnce);
     };
   }, [db, ready]);
@@ -1689,18 +1697,10 @@ export default function App() {
             {modal === "Проба пера" && (
               <>
                 <p>
-                  Windows x64 · портативная сборка Rust. Скачайте архив,
-                  распакуйте в папку с правом записи и запустите luma-ink.exe
-                  вручную. Сборка не подписана.
+                  Windows x64 · В этой версии доступен исходный код пробы пера,
+                  без готового EXE. Для сборки в Windows откройте папку native
+                  и выполните <code>cargo build --locked --release</code>.
                 </p>
-                <a
-                  className="primary"
-                  href="./Luma-Ink-Windows-x64.zip"
-                  download
-                >
-                  <Download />
-                  Скачать пробу пера (.zip)
-                </a>
                 <label>
                   Чувствительность · γ {(db.gamma ?? 1).toFixed(2)}
                   <Range
@@ -1848,10 +1848,20 @@ export default function App() {
                   <PenLine />
                   Проба пера · Windows x64
                 </button>
-                <a href="./Luma-Source.zip" download>
+                <button onClick={() => open("Материалы проекта")}>
                   <Download />
                   Исходники и документация
-                </a>
+                </button>
+              </>
+            )}
+            {modal === "Материалы проекта" && (
+              <>
+                <p>Веб-редактор и нативная проба пера на Rust. В основе — ревизия 8403698. Личные заметки в архив не входят.</p>
+                <a href="./Luma-Source.zip" download><Download />Исходники и отчёт · ZIP</a>
+                <a href="./Luma.bundle" download><Download />История Git · bundle</a>
+                <a href="./screenshots/light.png" download><ImagePlus />Светлый холст · PNG</a>
+                <a href="./screenshots/dark.png" download><ImagePlus />Тёмный холст · PNG</a>
+                <button onClick={() => open("Настройки")}><Settings />Вернуться в настройки</button>
               </>
             )}
             {modal === "Локальные данные" && (
